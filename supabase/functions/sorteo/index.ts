@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200) =>
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const RESEND = Deno.env.get("RESEND_API_KEY");
+const RESEND = Deno.env.get("RESEND_API_KEY") ?? Deno.env.get("RESEND_API_KE"); // el dashboard cortó el nombre
 const FROM = Deno.env.get("RESEND_FROM") ?? "Amigo secreto <onboarding@resend.dev>";
 
 type P = { id: string; nombre: string; email: string };
