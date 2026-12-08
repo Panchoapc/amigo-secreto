@@ -79,7 +79,7 @@ export default function Inicio() {
           </section>
 
           <div className="pie">
-            {sesion.user.email} ·{" "}
+            <a href="/privacidad" style={{ color: "#f3d9d9" }}>Privacidad</a> · {sesion.user.email} ·{" "}
             <button onClick={() => supabase.auth.signOut()}>Salir</button>
           </div>
         </>
