@@ -2,8 +2,9 @@
 import { createClient } from "@supabase/supabase-js";
 
 export const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+  // Valores públicos (la publishable key está hecha para ir en el navegador).
+  process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://fhyfjefefhsyuxuqkqjk.supabase.co",
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "sb_publishable_uma0WY27bm-bqjgMJU_lAA_pmVnrXCM",
   { auth: { flowType: "pkce", detectSessionInUrl: true, persistSession: true } },
 );
 
