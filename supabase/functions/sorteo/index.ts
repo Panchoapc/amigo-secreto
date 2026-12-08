@@ -2,9 +2,11 @@
 //   { accion: "sortear", sorteoId }                    -> sortea, verifica, guarda y envía
 //   { accion: "reenviar", sorteoId, participanteId }   -> reenvía el correo de una persona
 // Nunca devuelve asignaciones: solo chequeos y estados de envío (D4).
+// Correos: API de Gmail con la cuenta de la app (ver _shared/gmail.ts).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { problemas, sortearVerificado, type Reglas } from "../_shared/sorteo.ts";
 import { asunto, html, texto } from "../_shared/correo.ts";
+import { enviarGmail, type GmailCred } from "../_shared/gmail.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -16,30 +18,26 @@ const json = (body: unknown, status = 200) =>
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const RESEND = Deno.env.get("RESEND_API_KEY") ?? Deno.env.get("RESEND_API_KE"); // el dashboard cortó el nombre
-const FROM = Deno.env.get("RESEND_FROM") ?? "Amigo secreto <onboarding@resend.dev>";
+// Secretos de Edge Functions (se aceptan nombres cortados por el dashboard) o tabla public.config.
+const env = Deno.env.toObject();
+const deEnv = (prefijo: string) => Object.entries(env).find(([k]) => k.startsWith(prefijo))?.[1];
 
 type P = { id: string; nombre: string; email: string };
 
-async function enviarUno(sorteoId: string, grupo: string, p: P, amigo: string): Promise<string> {
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${RESEND}`,
-      "Content-Type": "application/json",
-      "Idempotency-Key": `${sorteoId}-${p.id}-${Date.now() >> 16}`,
-    },
-    body: JSON.stringify({
-      from: FROM,
-      to: [p.email],
-      subject: asunto(grupo),
-      html: html(grupo, p.nombre, amigo),
-      text: texto(grupo, p.nombre, amigo),
-    }),
-  });
-  if (r.ok) return "enviado";
-  const err = await r.json().catch(() => ({}));
-  return `error: ${err.message ?? r.status}`.slice(0, 200);
+async function credenciales(admin: SupabaseClient): Promise<GmailCred | null> {
+  const { data } = await admin.from("config").select("clave,valor");
+  const cfg = Object.fromEntries((data ?? []).map((r) => [r.clave, r.valor]));
+  const c = {
+    clientId: deEnv("GMAIL_CLIENT_ID") ?? cfg.gmail_client_id,
+    clientSecret: deEnv("GMAIL_CLIENT_SEC") ?? cfg.gmail_client_secret,
+    refreshToken: deEnv("GMAIL_REFRESH") ?? cfg.gmail_refresh_token,
+    from: deEnv("GMAIL_FR") ?? cfg.gmail_from,
+  };
+  return c.clientId && c.clientSecret && c.refreshToken && c.from ? (c as GmailCred) : null;
+}
+
+function enviarUno(cred: GmailCred, grupo: string, p: P, amigo: string): Promise<string> {
+  return enviarGmail(cred, p.email, asunto(grupo), texto(grupo, p.nombre, amigo), html(grupo, p.nombre, amigo));
 }
 
 const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -60,7 +58,8 @@ Deno.serve(async (req) => {
     const { accion, sorteoId, participanteId } = await req.json();
     const user = createClient(URL_, ANON, { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
     const admin = createClient(URL_, SERVICE);
-    if (!RESEND) return json({ error: "Falta configurar el envío de correos." }, 503);
+    const cred = await credenciales(admin);
+    if (!cred) return json({ error: "Falta configurar el envío de correos." }, 503);
 
     const d = await cargar(user, sorteoId);
     if (!d) return json({ error: "Sorteo no encontrado." }, 404);
@@ -82,10 +81,10 @@ Deno.serve(async (req) => {
 
       const envios: { id: string; nombre: string; estado: string }[] = [];
       for (const p of ps) {
-        const estado = await enviarUno(sorteoId, s.nombre, p, porId.get(asignacion[p.id])!.nombre);
+        const estado = await enviarUno(cred, s.nombre, p, porId.get(asignacion[p.id])!.nombre);
         await admin.from("participante").update({ estado_envio: estado }).eq("id", p.id);
         envios.push({ id: p.id, nombre: p.nombre, estado });
-        await pausa(550); // límite de Resend: ~2 correos por segundo
+        await pausa(300);
       }
       return json({ chequeos, envios });
     }
@@ -96,7 +95,7 @@ Deno.serve(async (req) => {
       if (!p) return json({ error: "Participante no encontrado." }, 404);
       const { data: a } = await admin.from("asignacion").select("para")
         .eq("sorteo_id", sorteoId).eq("de", participanteId).single();
-      const estado = await enviarUno(sorteoId, s.nombre, p, porId.get(a!.para)!.nombre);
+      const estado = await enviarUno(cred, s.nombre, p, porId.get(a!.para)!.nombre);
       await admin.from("participante").update({ estado_envio: estado }).eq("id", p.id);
       return json({ id: p.id, estado });
     }
